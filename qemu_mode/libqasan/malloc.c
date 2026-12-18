@@ -166,7 +166,12 @@ size_t __libqasan_malloc_usable_size(void *ptr) {
 
 }
 
-static void *malloc_initialized(size_t size, int fill) {
+/* Keep the QASAN_ALLOC hook in the exported wrappers: after stripping, dladdr()
+   cannot name a static helper, so a tail call would attribute every malloc and
+   calloc frame to the helper's neighbouring exported symbol.  The allocation
+   body stays directly inside each wrapper so DWARF also reports the wrapper
+   rather than an inlined subroutine. */
+void *__libqasan_malloc(size_t size) {
 
   if (!__libqasan_malloc_initialized) {
 
@@ -211,15 +216,9 @@ static void *malloc_initialized(size_t size, int fill) {
 
   /* This exact payload was just unpoisoned above; do not re-enter the public
      memset hook and scan its shadow again merely to initialize it. */
-  __libqasan_memset(&p[1], fill, size);
+  __libqasan_memset(&p[1], 0xff, size);
 
   return &p[1];
-
-}
-
-void *__libqasan_malloc(size_t size) {
-
-  return malloc_initialized(size, 0xff);
 
 }
 
@@ -276,11 +275,40 @@ void *__libqasan_calloc(size_t nmemb, size_t size) {
 
   }
 
+#else
+  if (!__libqasan_malloc_initialized) __libqasan_init_malloc();
 #endif
 
   /* Keep the allocator's registration/redzones, but write the requested
      initialization directly rather than first filling with 0xff. */
-  return malloc_initialized(size, 0);
+  int state = QASAN_SWAP(QASAN_DISABLED);  // disable qasan for this thread
+
+  struct chunk_begin *p = backend_malloc(sizeof(struct chunk_struct) + size);
+
+  QASAN_SWAP(state);
+
+  if (!p) return NULL;
+
+  QASAN_UNPOISON(p, sizeof(struct chunk_struct) + size);
+
+  p->requested_size = size;
+  p->aligned_orig = NULL;
+  p->next = p->prev = NULL;
+
+  QASAN_ALLOC(&p[1], (char *)&p[1] + size);
+  QASAN_POISON(p->redzone, REDZONE_SIZE, ASAN_HEAP_LEFT_RZ);
+  if (size & (ALLOC_ALIGN_SIZE - 1))
+    QASAN_POISON((char *)&p[1] + size,
+                 (size & ~(ALLOC_ALIGN_SIZE - 1)) + 8 - size + REDZONE_SIZE,
+                 ASAN_HEAP_RIGHT_RZ);
+  else
+    QASAN_POISON((char *)&p[1] + size, REDZONE_SIZE, ASAN_HEAP_RIGHT_RZ);
+
+  /* This exact payload was just unpoisoned above; do not re-enter the public
+     memset hook and scan its shadow again merely to initialize it. */
+  __libqasan_memset(&p[1], 0, size);
+
+  return &p[1];
 
 }
 
