@@ -7,6 +7,7 @@
 - `--input <path>`: input file used to replace target argument `@@`.
 - `--patch-loc <addr>`: exact guest instruction address to report as patch coverage.
 - `--patch-func-entry <addr>`: optional function entry address for function-entry coverage and file tracing.
+- `--e9-original-entrypoint <hex>`: original ELF entry for an E9-wrapped program, without load bias. The caller authenticates it against the original and wrapped files. The first execution of this instruction replaces the loader frames with the original root; a failure before then cannot use that root. This does not change the AFL forkserver entry or replace an in-image fault PC.
 - `--asan host|guest|none`: accepted for CLI compatibility and printed in output. It intentionally does not enable AFL++ QASAN.
 - `--asan-include <range>` and `--asan-exclude <range>`: accepted and ignored for compatibility.
 - `--trace-basic-blocks`: records translated basic block execution counts and prints `[bb]` lines at exit.
