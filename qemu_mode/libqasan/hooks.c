@@ -25,6 +25,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "libqasan.h"
 #include "map_macro.h"
+#include <errno.h>
 
 ssize_t (*__lq_libc_write)(int, const void *, size_t);
 ssize_t (*__lq_libc_read)(int, void *, size_t);
@@ -126,6 +127,16 @@ void *realloc(void *ptr, size_t size) {
 
 }
 
+void *reallocarray(void *ptr, size_t nmemb, size_t size) {
+
+  if (size && nmemb > SIZE_MAX / size) {
+    errno = ENOMEM;
+    return NULL;
+  }
+  return __libqasan_realloc(ptr, nmemb * size);
+
+}
+
 int posix_memalign(void **memptr, size_t alignment, size_t size) {
 
   void *rtv = __builtin_return_address(0);
@@ -133,7 +144,7 @@ int posix_memalign(void **memptr, size_t alignment, size_t size) {
   QASAN_DEBUG("%14p: posix_memalign(%p, %zu, %zu)\n", rtv, memptr, alignment,
               size);
   int r = __libqasan_posix_memalign(memptr, alignment, size);
-  QASAN_DEBUG("\t\t = %d [*memptr = %p]\n", r, *memptr);
+  QASAN_DEBUG("\t\t = %d\n", r);
 
   return r;
 
@@ -181,7 +192,11 @@ void *pvalloc(size_t size) {
 
   QASAN_DEBUG("%14p: pvalloc(%zu)\n", rtv, size);
   size_t page_size = sysconf(_SC_PAGESIZE);
-  size = (size & (page_size - 1)) + page_size;
+  if (size > SIZE_MAX - (page_size - 1)) {
+    errno = ENOMEM;
+    return NULL;
+  }
+  size = size ? (size + page_size - 1) & ~(page_size - 1) : page_size;
   void *r = __libqasan_memalign(page_size, size);
   QASAN_DEBUG("\t\t = %p\n", r);
 
@@ -539,10 +554,26 @@ char *strdup(const char *s) {
   size_t l = __libqasan_strlen(s);
   QASAN_LOAD(s, l + 1);
   void *r = __libqasan_malloc(l + 1);
-  __libqasan_memcpy(r, s, l + 1);
+  if (r) __libqasan_memcpy(r, s, l + 1);
   QASAN_DEBUG("\t\t = %p\n", r);
 
   return r;
+
+}
+
+char *strndup(const char *s, size_t n) {
+
+  size_t len = __libqasan_strnlen(s, n);
+  QASAN_LOAD(s, len + (len < n));
+  if (len == SIZE_MAX) {
+    errno = ENOMEM;
+    return NULL;
+  }
+  char *result = __libqasan_malloc(len + 1);
+  if (!result) return NULL;
+  __libqasan_memcpy(result, s, len);
+  result[len] = '\0';
+  return result;
 
 }
 

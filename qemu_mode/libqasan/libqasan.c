@@ -24,6 +24,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 *******************************************************************************/
 
 #include "libqasan.h"
+#include <errno.h>
 
 #ifdef DEBUG
 int __qasan_debug;
@@ -87,6 +88,13 @@ int __libc_start_main(int (*main)(int, char **, char **), int argc, char **argv,
 
   __libqasan_init();
   if (getenv("AFL_INST_LIBS")) __libqasan_hotpatch();
+
+  /* Older dispatchers abort on unknown actions. Negotiate once, only after
+     the allocator and libc hooks have actually initialized in this guest. */
+  int saved_errno = errno;
+  if (syscall(QASAN_LIFETIME_SYS_NR, QASAN_LIFETIME_CAN_REGISTER, 0, 0) == 1)
+    QASAN_CALL1(QASAN_ACTION_RUNTIME_READY, QASAN_LIFETIME_ABI_VERSION);
+  errno = saved_errno;
 
   return orig(main, argc, argv, init, fini, rtld_fini, stack_end);
 

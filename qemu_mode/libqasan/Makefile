@@ -28,7 +28,7 @@ CFLAGS      += -Wno-int-to-void-pointer-cast -ggdb
 LDFLAGS     += -ldl -pthread
 
 SRC := libqasan.c hooks.c malloc.c string.c uninstrument.c patch.c dlmalloc.c
-HDR := libqasan.h
+HDR := libqasan.h ../qemuafl/qemuafl/qasan.h
 
 all: libqasan.so
 
